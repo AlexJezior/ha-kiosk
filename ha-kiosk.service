@@ -7,6 +7,8 @@ Requires=graphical-session.target
 [Service]
 Type=simple
 WorkingDirectory=/home/ajezior/ha-kiosk
+ExecStartPre=-/usr/bin/pkill -f chromium
+ExecStartPre=-/bin/rm -f /home/ajezior/.config/chromium/SingletonLock /home/ajezior/.config/chromium/SingletonSocket /home/ajezior/.config/chromium/SingletonCookie
 ExecStart=/usr/bin/python3 -u /home/ajezior/ha-kiosk/ha-kiosk.py
 Restart=always
 RestartSec=5

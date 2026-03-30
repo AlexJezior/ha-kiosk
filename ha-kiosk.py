@@ -28,16 +28,41 @@ screen_on = True
 browser_proc = None
 running = True
 
+def cleanup_chromium():
+    """Kill any existing Chromium processes and remove stale lock files."""
+    # Remove lock files first — do this unconditionally so stale files from a
+    # hard reboot are always cleared before we attempt to kill/launch anything.
+    profile_dir = os.path.expanduser("~/.config/chromium")
+    for lock_file in ["SingletonLock", "SingletonSocket", "SingletonCookie"]:
+        try:
+            os.remove(os.path.join(profile_dir, lock_file))
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            print(f"[{get_now()}] Warning: could not remove {lock_file}: {e}", flush=True)
+    # Now kill any lingering processes
+    try:
+        if shutil.which('pkill') is not None:
+            run(['pkill', '-f', 'chromium'], check=False, timeout=10)
+            time.sleep(2)  # Give processes time to fully die
+    except Exception:
+        pass
+
+
 def launch_browser():
     global browser_proc
-    # Start chromium in kiosk mode if it is not already running
     print(f"[{get_now()}] Launching Chromium...", flush=True)
+    cleanup_chromium()
     cmd = [
         "chromium",
         "--kiosk",
         "--noerrdialogs",
         "--disable-infobars",
         "--disable-restore-session-state",
+        "--disable-gpu",
+        "--disable-software-rasterizer",
+        "--disable-dev-shm-usage",
+        "--window-position=0,0",
         HA_URL
     ]
     # Redirect stdout/stderr to DEVNULL to prevent buffer filling

@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <windowRules>
+    <!-- Force Chromium kiosk to always start fullscreen/maximized at 0,0 -->
+    <windowRule identifier="chromium" serverDecoration="no" skipTaskbar="yes">
+      <action name="Maximize"/>
+    </windowRule>
+  </windowRules>
+</openbox_config>
