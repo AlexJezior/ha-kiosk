@@ -1,8 +1,9 @@
 [Unit]
 Description=Home Assistant Kiosk Motion Display Manager
-After=network-online.target graphical-session.target
-Wants=network-online.target
-Requires=graphical-session.target
+# User service, started by labwc autostart (~/.config/labwc/autostart) once the
+# Wayland session is up. Pi OS (labwc) never activates graphical-session.target,
+# so requiring it would stop the service from ever starting. Don't enable it.
+After=network-online.target
 
 [Service]
 Type=simple
@@ -17,15 +18,11 @@ RestartSec=5
 StandardOutput=journal
 StandardError=journal
 
-# Resource limits to prevent runaway memory usage
-MemoryMax=512M
-MemoryHigh=256M
+# Limits cover Chromium too (it runs in this service's cgroup). Pi 5 has 4 GB;
+# the old 256M soft cap throttled Chromium on camera-heavy dashboards.
+MemoryHigh=1536M
+MemoryMax=2G
 
-# These are also set inside the script, but keeping them here can help ensure
-# systemd starts it with the right session assumptions.
 Environment=WAYLAND_DISPLAY=wayland-0
 Environment=XDG_RUNTIME_DIR=/run/user/1000
 Environment=PYTHONUNBUFFERED=1
-
-[Install]
-WantedBy=default.target

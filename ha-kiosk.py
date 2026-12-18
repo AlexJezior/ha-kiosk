@@ -3,6 +3,8 @@ import shutil
 import signal
 import threading
 import time
+import urllib.error
+import urllib.request
 from gpiozero import MotionSensor
 from subprocess import run, Popen, DEVNULL, TimeoutExpired
 
@@ -14,7 +16,9 @@ load_env()
 PIR_PIN = get_env_int("PIR_PIN", 17)
 OFF_DELAY = get_env_int("OFF_DELAY", 60)  # Time in seconds (300 = 5 minutes)
 DISPLAY_NAME = get_env_str("DISPLAY_NAME", "HDMI-A-1")  # Run 'wlr-randr' to verify this name
-HA_URL = get_env_str("HA_URL", "http://homeassistant:8123/dashboard-nebula/0?kiosk")
+# ha-local = HTTPS/HTTP2 via NGINX; plain :8123 is HTTP/1.1 and stalls on camera streams
+HA_URL = get_env_str("HA_URL", "https://ha-local.jezior.dev/dashboard-nebula/0?kiosk")
+HA_WAIT_TIMEOUT = get_env_int("HA_WAIT_TIMEOUT", 180)  # Max seconds to wait for HA at startup
 WATCHDOG_INTERVAL = get_env_int("WATCHDOG_INTERVAL", 300)  # Health check every 5 minutes
 
 # Tell python which display to control (Standard for PI Kiosks)
@@ -49,15 +53,51 @@ def cleanup_chromium():
         pass
 
 
+def wait_for_ha():
+    """Block until HA answers (or timeout), so Chromium doesn't open on an error page after boot."""
+    deadline = time.time() + HA_WAIT_TIMEOUT
+    while time.time() < deadline:
+        try:
+            urllib.request.urlopen(HA_URL, timeout=3)
+            return
+        except urllib.error.HTTPError:
+            return  # HA answered, just not with 200
+        except Exception:
+            time.sleep(2)
+    print(f"[{get_now()}] WARNING: HA not reachable after {HA_WAIT_TIMEOUT}s, launching anyway", flush=True)
+
+
+def mark_clean_exit():
+    """Clear Chromium's 'didn't shut down correctly' state left by a power loss."""
+    prefs = os.path.expanduser("~/.config/chromium/Default/Preferences")
+    try:
+        with open(prefs) as f:
+            data = f.read()
+        fixed = data.replace('"exited_cleanly":false', '"exited_cleanly":true') \
+                    .replace('"exit_type":"Crashed"', '"exit_type":"Normal"')
+        if fixed != data:
+            with open(prefs, "w") as f:
+                f.write(fixed)
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print(f"[{get_now()}] Warning: could not clean Chromium prefs: {e}", flush=True)
+
+
 def launch_browser():
     global browser_proc
     print(f"[{get_now()}] Launching Chromium...", flush=True)
     cleanup_chromium()
+    mark_clean_exit()
     cmd = [
         "chromium",
         "--kiosk",
         "--noerrdialogs",
         "--disable-infobars",
+        "--disable-session-crashed-bubble",
+        "--password-store=basic",  # avoid keyring unlock prompt blocking the kiosk
+        "--remote-debugging-port=9222",  # localhost only; used by ha-login.py
+        "--check-for-update-interval=31536000",
         "--disable-restore-session-state",
         "--disable-gpu",
         "--disable-software-rasterizer",
@@ -190,7 +230,8 @@ pir.when_motion = on_motion
 
 print(f"[{get_now()}] Jezior HomeAssistant Kiosk Power Manager Active. Press CTRL+C to exit.\n", flush=True)
 
-# Start chromium on script launch
+# Start chromium on script launch (once HA is reachable)
+wait_for_ha()
 launch_browser()
 
 # Start background threads

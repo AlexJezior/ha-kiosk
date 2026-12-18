@@ -4,10 +4,12 @@ Motion-activated kiosk “power manager” for a HomeAssistant dashboard. I have
 
 Using a Raspberry Pi 5 with a PIR motion sensor, and an old monitor I had lying around, I was able to achieve what I was looking for... Here's how it works:
 
-- Launches `chromium` in kiosk mode pointed at your Home Assistant dashboard URL
+- Waits for Home Assistant to respond, then launches `chromium` in kiosk mode pointed at your dashboard URL
 - Uses a PIR motion sensor on a Raspberry Pi GPIO pin to detect motion
 - Turns the HDMI output on/off using `wlr-randr` (Wayland / wlroots)
-- Refreshes the dashboard after wake (sends `F5`)
+- Closes Chromium when the screen sleeps and relaunches it on wake, so the dashboard is always fresh
+- A watchdog restarts Chromium if it crashes while the screen is on
+- Clears Chromium's "didn't shut down correctly" popup after a power loss
 
 ## Hardware
 
@@ -21,46 +23,70 @@ Most PIR modules have `VCC`, `GND`, `OUT`.
 
 If your PIR outputs 5V logic, use a level shifter or a PIR module with 3.3V output to avoid damaging the Pi.
 
-## Requirements
+## Setup (Raspberry Pi OS 64-bit desktop, Trixie / labwc)
 
-- Python 3 + `gpiozero`
-- `chromium`
-- `wlr-randr`
-- `wtype`
-- `xdotool`
+Flash with Raspberry Pi Imager: set the hostname, user, Wi-Fi and SSH key, and leave desktop autologin on.
+
+```bash
+sudo apt install chromium python3-dotenv python3-websocket   # gpiozero and wlr-randr ship with Pi OS
+git clone https://github.com/AlexJezior/ha-kiosk.git ~/ha-kiosk
+cd ~/ha-kiosk && cp .env.example .env       # then edit .env
+
+# Chromium policy: no password-save popup, camera allowed for the HA origin
+sudo mkdir -p /etc/chromium/policies/managed
+sudo cp chromium-policy.json /etc/chromium/policies/managed/ha-kiosk.json
+
+# Keep the desktop from blanking the screen; the script handles screen power
+sudo raspi-config nonint do_blanking 1
+```
 
 ## Configuration
 
-Edit these constants at the top of `ha-kiosk.py`:
+Settings live in `.env` (see `.env.example`):
 
-- `PIR_PIN = 17`
-  - GPIO pin used for PIR `OUT`.
-- `OFF_DELAY = 60`
-  - Seconds of inactivity before turning the display off.
-- `DISPLAY_NAME = 'HDMI-A-1'`
-  - Output name as reported by `wlr-randr`.
-- `HA_URL = "http://homeassistant:8123/dashboard-nebula/0?kiosk"`
-  - URL opened by Chromium.
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `PIR_PIN` | `17` | GPIO (BCM) pin for PIR `OUT` |
+| `OFF_DELAY` | `60` | Seconds of no motion before the screen turns off |
+| `DISPLAY_NAME` | `HDMI-A-1` | Output name from `wlr-randr` |
+| `HA_URL` | `https://ha-local.jezior.dev/dashboard-nebula/0?kiosk` | Page Chromium opens |
+| `WATCHDOG_INTERVAL` | `300` | Seconds between browser health checks |
+| `HA_WAIT_TIMEOUT` | `180` | Max seconds to wait for HA at startup |
 
-To verify your display output name, run `wlr-randr` and update `DISPLAY_NAME` accordingly.
+`?kiosk` is read by the [kiosk-mode](https://github.com/NemesisRE/kiosk-mode) HACS plugin to hide the header and sidebar. Use an HTTPS (HTTP/2) URL if you can: plain `http://...:8123` is HTTP/1.1 and camera streams use up its connections, so dashboards load slowly.
+
+## Run on boot
+
+Run it as a **user** service, started from labwc's autostart once the Wayland session is up. Pi OS never activates `graphical-session.target`, so a unit that requires it never starts. Don't `enable` the unit.
+
+```bash
+mkdir -p ~/.config/systemd/user ~/.config/labwc
+cp ha-kiosk.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+echo "systemctl --user start ha-kiosk.service &" > ~/.config/labwc/autostart
+```
+
+Then reboot. Useful commands:
+
+```bash
+journalctl --user -u ha-kiosk -f        # logs
+systemctl --user restart ha-kiosk       # restart kiosk + browser
+```
+
+## Logging in without a keyboard
+
+Chromium exposes DevTools on `127.0.0.1:9222`, reachable only from the Pi itself. Over SSH, run:
+
+```bash
+python3 ~/ha-kiosk/ha-login.py
+```
+
+It prompts for your HA username and password, fills in the login form, ticks "Keep me logged in" and clicks **Log in**. Typing with `wtype` doesn't work, because Chromium on Wayland misreads its keys.
 
 ## Running manually
 
 ```bash
-python3 ha-kiosk.py >> kiosk.log
+python3 ha-kiosk.py
 ```
 
 Stop with `CTRL+C`. On exit, the script calls `turn_on()` so the screen is left on.
-
-## Run on boot with systemd (recommended)
-
-This should run as the same user that owns the Wayland session/compositor.
-
-Copy `ha-kiosk.service` to `/etc/systemd/system/ha-kiosk.service` (adjust `User` and paths):
-
-Enable/start:
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now ha-kiosk.service
-```
