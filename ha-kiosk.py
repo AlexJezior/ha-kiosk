@@ -98,6 +98,7 @@ def launch_browser():
         "--password-store=basic",  # avoid keyring unlock prompt blocking the kiosk
         "--remote-debugging-port=9222",  # localhost only; used by ha-login.py
         "--check-for-update-interval=31536000",
+        "--disk-cache-size=104857600",  # 100 MB: with the read-only overlay, cache writes live in RAM
         "--disable-restore-session-state",
         "--disable-gpu",
         "--disable-software-rasterizer",
