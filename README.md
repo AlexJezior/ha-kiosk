@@ -4,7 +4,7 @@ Motion-activated kiosk “power manager” for a HomeAssistant dashboard. I have
 
 Using a Raspberry Pi 5 with a PIR motion sensor, and an old monitor I had lying around, I was able to achieve what I was looking for... Here's how it works:
 
-- Waits for Home Assistant to respond, then launches `chromium` in kiosk mode pointed at your dashboard URL
+- Waits for the clock to sync (NTP) and for Home Assistant to respond, then launches `chromium` in kiosk mode pointed at your dashboard URL
 - Uses a PIR motion sensor on a Raspberry Pi GPIO pin to detect motion
 - Turns the HDMI output on/off using `wlr-randr` (Wayland / wlroots)
 - Closes Chromium when the screen sleeps and relaunches it on wake, so the dashboard is always fresh
@@ -22,6 +22,10 @@ Most PIR modules have `VCC`, `GND`, `OUT`.
 - **OUT**: Pi GPIO **17** (physical pin **11**) by default
 
 If your PIR outputs 5V logic, use a level shifter or a PIR module with 3.3V output to avoid damaging the Pi.
+
+### 3D-printed case
+
+`enclosure/` has a parametric OpenSCAD case for the Pi 5 (with an Armor Lite V5 cooler) and an HC-SR501 PIR: about 94 x 90 x 38 mm, lens through the front, USB/Ethernet on the left, power and HDMI out the back, fan grille and a two-color "AyeJez Kiosk" inlay in a push-fit lid. Print `fit_test.stl` first, then `base.stl` and `lid.stl` + `lid_inlay.stl` (load the lid files together as one object, second filament for the inlay). No supports needed. Change sizes at the top of `ha-kiosk-case.scad` and export with `openscad -D 'part="lid"' -o lid.stl ha-kiosk-case.scad`.
 
 ## Setup (Raspberry Pi OS 64-bit desktop, Trixie / labwc)
 
@@ -65,6 +69,8 @@ cp ha-kiosk.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 echo "systemctl --user start ha-kiosk.service &" > ~/.config/labwc/autostart
 ```
+
+The Pi has no RTC battery and boots with a stale saved time until NTP syncs. The script waits for the sync before opening Chromium: started earlier, it sends HA a login that looks expired and lands on the sign-in page.
 
 Then reboot. Useful commands:
 

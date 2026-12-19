@@ -27,7 +27,7 @@ os.environ.setdefault('XDG_RUNTIME_DIR', f"/run/user/{os.getuid()}")
 
 # State variables protected by lock for thread safety
 state_lock = threading.Lock()
-last_motion_time = time.time()
+last_motion_time = time.monotonic()
 screen_on = True
 browser_proc = None
 running = True
@@ -55,8 +55,8 @@ def cleanup_chromium():
 
 def wait_for_ha():
     """Block until HA answers (or timeout), so Chromium doesn't open on an error page after boot."""
-    deadline = time.time() + HA_WAIT_TIMEOUT
-    while time.time() < deadline:
+    deadline = time.monotonic() + HA_WAIT_TIMEOUT  # monotonic: the wall clock jumps at NTP sync
+    while time.monotonic() < deadline:
         try:
             urllib.request.urlopen(HA_URL, timeout=3)
             return
@@ -65,6 +65,20 @@ def wait_for_ha():
         except Exception:
             time.sleep(2)
     print(f"[{get_now()}] WARNING: HA not reachable after {HA_WAIT_TIMEOUT}s, launching anyway", flush=True)
+
+
+def wait_for_clock_sync(timeout=180):
+    """Block until NTP has set the clock. The Pi has no RTC battery, and with the read-only
+    overlay it boots with a stale saved time; Chromium started then sends HA a login that looks
+    expired, HA rejects it and the kiosk falls back to the sign-in page."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        r = run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"],
+                capture_output=True, text=True)
+        if r.stdout.strip() == "yes":
+            return
+        time.sleep(2)
+    print(f"[{get_now()}] WARNING: clock not synced after {timeout}s, launching anyway", flush=True)
 
 
 def mark_clean_exit():
@@ -169,7 +183,7 @@ def on_motion():
     """Callback triggered when motion is detected."""
     global last_motion_time
     with state_lock:
-        last_motion_time = time.time()
+        last_motion_time = time.monotonic()
     turn_on()
 
 
@@ -177,7 +191,7 @@ def check_idle():
     """Check if screen should be turned off due to inactivity."""
     global last_motion_time
     with state_lock:
-        idle_time = time.time() - last_motion_time
+        idle_time = time.monotonic() - last_motion_time
         is_on = screen_on
 
     if is_on and idle_time > OFF_DELAY:
@@ -231,7 +245,8 @@ pir.when_motion = on_motion
 
 print(f"[{get_now()}] Jezior HomeAssistant Kiosk Power Manager Active. Press CTRL+C to exit.\n", flush=True)
 
-# Start chromium on script launch (once HA is reachable)
+# Start chromium on script launch (once the clock is right and HA is reachable)
+wait_for_clock_sync()
 wait_for_ha()
 launch_browser()
 
